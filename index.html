@@ -1,0 +1,833 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Apartment Livability Scorer</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }
+    .score-green  { background: #22c55e; color: #fff; }
+    .score-yellow { background: #f59e0b; color: #fff; }
+    .score-red    { background: #ef4444; color: #fff; }
+    .tab-active   { border-bottom: 2px solid #6366f1; color: #6366f1; font-weight: 600; }
+    input[type=range] { -webkit-appearance: none; appearance: none; height: 6px; border-radius: 3px; background: #e2e8f0; outline: none; }
+    input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 18px; height: 18px; border-radius: 50%; background: #6366f1; cursor: pointer; }
+    input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: #6366f1; cursor: pointer; border: none; }
+    .drag-handle { cursor: grab; }
+    .drag-handle:active { cursor: grabbing; }
+    .card-shadow { box-shadow: 0 4px 20px rgba(0,0,0,0.08); }
+    .gradient-header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); }
+    .animate-fade { animation: fadeIn 0.3s ease; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+    .score-pill { min-width: 2.5rem; text-align: center; border-radius: 999px; padding: 2px 8px; font-size: 0.8rem; font-weight: 700; }
+    .winner-badge { background: linear-gradient(90deg,#f59e0b,#fbbf24); color: #fff; border-radius: 999px; padding: 1px 7px; font-size: 0.7rem; font-weight: 700; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #f1f5f9; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+    .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 50; display: flex; align-items: center; justify-content: center; padding: 1rem; }
+    .modal-box { background: #fff; border-radius: 1rem; max-width: 520px; width: 100%; max-height: 90vh; overflow-y: auto; padding: 1.5rem; }
+    .toast { position: fixed; bottom: 1.5rem; right: 1.5rem; background: #1e293b; color: #fff; padding: 0.75rem 1.25rem; border-radius: 0.75rem; z-index: 100; font-size: 0.9rem; box-shadow: 0 4px 16px rgba(0,0,0,0.2); animation: slideUp 0.3s ease; }
+    @keyframes slideUp { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: translateY(0); } }
+    .criterion-row:hover { background: #f8fafc; }
+    .empty-state { text-align: center; padding: 3rem 1rem; color: #94a3b8; }
+  </style>
+</head>
+<body class="bg-slate-50 min-h-screen">
+
+<!-- Header -->
+<header class="gradient-header text-white shadow-lg sticky top-0 z-30">
+  <div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between">
+    <div class="flex items-center gap-2">
+      <span class="text-2xl">🏠</span>
+      <div>
+        <h1 class="text-lg font-bold leading-tight">Livability Scorer</h1>
+        <p class="text-xs text-purple-200">Apartment Comparison Tool</p>
+      </div>
+    </div>
+    <div class="flex items-center gap-2">
+      <button onclick="exportCSV()" class="text-xs bg-white/20 hover:bg-white/30 px-3 py-1.5 rounded-lg font-medium transition">CSV</button>
+      <button onclick="exportPDF()" class="text-xs bg-white/20 hover:bg-white/30 px-3 py-1.5 rounded-lg font-medium transition">PDF</button>
+      <button onclick="resetAll()" class="text-xs bg-red-500/40 hover:bg-red-500/60 px-3 py-1.5 rounded-lg font-medium transition">Reset</button>
+    </div>
+  </div>
+</header>
+
+<!-- Tabs -->
+<div class="max-w-6xl mx-auto px-4">
+  <div class="flex border-b border-slate-200 bg-white sticky top-[60px] z-20">
+    <button class="tab-btn tab-active px-5 py-3 text-sm transition" data-tab="criteria" onclick="switchTab('criteria')">⚙️ Criteria</button>
+    <button class="tab-btn px-5 py-3 text-sm text-slate-500 hover:text-slate-700 transition" data-tab="apartments" onclick="switchTab('apartments')">🏢 Apartments</button>
+    <button class="tab-btn px-5 py-3 text-sm text-slate-500 hover:text-slate-700 transition" data-tab="compare" onclick="switchTab('compare')">📊 Compare</button>
+  </div>
+</div>
+
+<!-- CRITERIA TAB -->
+<div id="tab-criteria" class="tab-content max-w-6xl mx-auto px-4 py-6 animate-fade">
+  <div class="flex items-center justify-between mb-4">
+    <div>
+      <h2 class="text-xl font-bold text-slate-800">Scoring Criteria</h2>
+      <p class="text-sm text-slate-500 mt-0.5">Define what matters to you. Drag to reorder.</p>
+    </div>
+    <button onclick="openAddCriterionModal()" class="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition">
+      <span class="text-base leading-none">+</span> Add Criterion
+    </button>
+  </div>
+
+  <div id="criteria-list" class="bg-white rounded-2xl card-shadow overflow-hidden">
+    <!-- Rendered by JS -->
+  </div>
+
+  <p class="text-xs text-slate-400 mt-3 text-center">Weight scale: 1 = minor, 5 = deal-breaker</p>
+</div>
+
+<!-- APARTMENTS TAB -->
+<div id="tab-apartments" class="tab-content max-w-6xl mx-auto px-4 py-6 animate-fade hidden">
+  <div class="flex items-center justify-between mb-4">
+    <div>
+      <h2 class="text-xl font-bold text-slate-800">Apartments</h2>
+      <p class="text-sm text-slate-500 mt-0.5">Add and score each apartment.</p>
+    </div>
+    <button onclick="openAddApartmentModal()" class="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition">
+      <span class="text-base leading-none">+</span> Add Apartment
+    </button>
+  </div>
+
+  <div id="apartments-list" class="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+    <!-- Rendered by JS -->
+  </div>
+</div>
+
+<!-- COMPARE TAB -->
+<div id="tab-compare" class="tab-content max-w-6xl mx-auto px-4 py-6 animate-fade hidden">
+  <h2 class="text-xl font-bold text-slate-800 mb-1">Comparison Dashboard</h2>
+  <p class="text-sm text-slate-500 mb-6">Scores sorted by livability. Add at least 1 apartment to compare.</p>
+  <div id="compare-content">
+    <!-- Rendered by JS -->
+  </div>
+</div>
+
+<!-- ADD CRITERION MODAL -->
+<div id="criterion-modal" class="modal-overlay hidden">
+  <div class="modal-box animate-fade">
+    <h3 class="text-lg font-bold text-slate-800 mb-4" id="criterion-modal-title">Add Criterion</h3>
+    <input type="hidden" id="criterion-edit-id" />
+    <div class="space-y-4">
+      <div>
+        <label class="block text-sm font-medium text-slate-700 mb-1">Name *</label>
+        <input id="criterion-name" type="text" placeholder="e.g. Natural Light" class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400" />
+      </div>
+      <div>
+        <label class="block text-sm font-medium text-slate-700 mb-1">Weight: <span id="criterion-weight-display" class="font-bold text-indigo-600">3</span></label>
+        <input id="criterion-weight" type="range" min="1" max="5" step="1" value="3" oninput="document.getElementById('criterion-weight-display').textContent=this.value" class="w-full" />
+        <div class="flex justify-between text-xs text-slate-400 mt-1"><span>1 – Minor</span><span>3 – Important</span><span>5 – Critical</span></div>
+      </div>
+      <div>
+        <label class="block text-sm font-medium text-slate-700 mb-1">Description (optional)</label>
+        <input id="criterion-desc" type="text" placeholder="What to look for…" class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400" />
+      </div>
+    </div>
+    <div class="flex gap-3 mt-5">
+      <button onclick="saveCriterion()" class="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white py-2 rounded-lg text-sm font-medium transition">Save</button>
+      <button onclick="closeModal('criterion-modal')" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 py-2 rounded-lg text-sm font-medium transition">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<!-- ADD APARTMENT MODAL -->
+<div id="apartment-modal" class="modal-overlay hidden">
+  <div class="modal-box animate-fade">
+    <h3 class="text-lg font-bold text-slate-800 mb-4" id="apartment-modal-title">Add Apartment</h3>
+    <input type="hidden" id="apartment-edit-id" />
+    <div class="space-y-4">
+      <div>
+        <label class="block text-sm font-medium text-slate-700 mb-1">Nickname / Address *</label>
+        <input id="apt-name" type="text" placeholder="e.g. Downtown Loft" class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400" />
+      </div>
+      <div>
+        <label class="block text-sm font-medium text-slate-700 mb-1">Monthly Rent (optional)</label>
+        <div class="relative">
+          <span class="absolute left-3 top-2 text-slate-400 text-sm">$</span>
+          <input id="apt-rent" type="number" placeholder="1500" class="w-full border border-slate-200 rounded-lg pl-7 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400" />
+        </div>
+      </div>
+      <div>
+        <label class="block text-sm font-medium text-slate-700 mb-1">Notes</label>
+        <textarea id="apt-notes" rows="2" placeholder="First impressions, highlights, concerns…" class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400 resize-none"></textarea>
+      </div>
+    </div>
+    <div class="flex gap-3 mt-5">
+      <button onclick="saveApartment()" class="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white py-2 rounded-lg text-sm font-medium transition">Save & Score</button>
+      <button onclick="closeModal('apartment-modal')" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 py-2 rounded-lg text-sm font-medium transition">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<!-- SCORE APARTMENT MODAL -->
+<div id="score-modal" class="modal-overlay hidden">
+  <div class="modal-box animate-fade" style="max-width:600px">
+    <div class="flex items-center justify-between mb-5">
+      <div>
+        <h3 class="text-lg font-bold text-slate-800" id="score-modal-title">Score Apartment</h3>
+        <p class="text-sm text-slate-500" id="score-modal-subtitle"></p>
+      </div>
+      <button onclick="closeModal('score-modal')" class="text-slate-400 hover:text-slate-600 text-xl leading-none">×</button>
+    </div>
+    <div id="score-criteria-list" class="space-y-5">
+      <!-- Rendered by JS -->
+    </div>
+    <div class="flex gap-3 mt-6">
+      <button onclick="saveScores()" class="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white py-2.5 rounded-lg text-sm font-medium transition">Save Scores</button>
+      <button onclick="closeModal('score-modal')" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 py-2.5 rounded-lg text-sm font-medium transition">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<!-- TOAST -->
+<div id="toast" class="toast hidden"></div>
+
+<script>
+// ============================================================
+// STATE
+// ============================================================
+const STORAGE_KEY = 'livability_state';
+const DEFAULT_CRITERIA = [
+  { name: 'Monthly Rent', description: 'Affordability relative to budget', weight: 4 },
+  { name: 'Location & Neighborhood', description: 'Safety, amenities, vibe', weight: 4 },
+  { name: 'Natural Light', description: 'Windows, orientation, brightness', weight: 3 },
+  { name: 'Noise Level', description: 'Street noise, neighbours, building sounds', weight: 3 },
+  { name: 'Kitchen & Appliances', description: 'Counter space, stove, fridge, dishwasher', weight: 3 },
+  { name: 'Storage Space', description: 'Closets, pantry, basement storage', weight: 3 },
+  { name: 'Laundry Access', description: 'In-unit, in-building, or none', weight: 3 },
+  { name: 'Pet Policy', description: 'Allowed breeds/sizes, deposit', weight: 3 },
+  { name: 'Commute Time', description: 'Distance and transit to work/school', weight: 3 },
+  { name: 'Building Security', description: 'Locks, buzzers, cameras, neighbourhood safety', weight: 3 },
+];
+
+let state = loadState();
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch(e) {}
+  return initState();
+}
+
+function initState() {
+  return {
+    version: '1.0',
+    criteria: DEFAULT_CRITERIA.map((c, i) => ({ ...c, id: 'c' + (Date.now() + i) })),
+    apartments: [],
+  };
+}
+
+function saveState() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+}
+
+// ============================================================
+// UTILS
+// ============================================================
+function uid() { return 'x' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36); }
+
+function calcScore(apt) {
+  const { criteria } = state;
+  if (!criteria.length) return 0;
+  let sumWS = 0, sumW = 0;
+  criteria.forEach(c => {
+    const s = apt.scores?.[c.id];
+    if (s !== undefined) { sumWS += s * c.weight; sumW += c.weight; }
+  });
+  return sumW === 0 ? 0 : Math.round((sumWS / sumW) * 10) / 10;
+}
+
+function scoreColor(s) {
+  if (s >= 8) return 'score-green';
+  if (s >= 5) return 'score-yellow';
+  return 'score-red';
+}
+
+function scoreBg(s) {
+  if (s >= 8) return '#22c55e';
+  if (s >= 5) return '#f59e0b';
+  return '#ef4444';
+}
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  setTimeout(() => el.classList.add('hidden'), 2500);
+}
+
+function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
+function openModal(id)  { document.getElementById(id).classList.remove('hidden'); }
+
+// ============================================================
+// TABS
+// ============================================================
+function switchTab(name) {
+  document.querySelectorAll('.tab-content').forEach(el => el.classList.add('hidden'));
+  document.querySelectorAll('.tab-btn').forEach(el => el.classList.remove('tab-active', 'text-indigo-600'));
+  document.getElementById('tab-' + name).classList.remove('hidden');
+  document.querySelector(`[data-tab="${name}"]`).classList.add('tab-active');
+  if (name === 'compare') renderCompare();
+  if (name === 'apartments') renderApartments();
+  if (name === 'criteria') renderCriteria();
+}
+
+// ============================================================
+// CRITERIA
+// ============================================================
+function renderCriteria() {
+  const list = document.getElementById('criteria-list');
+  if (!state.criteria.length) {
+    list.innerHTML = `<div class="empty-state"><p class="text-4xl mb-2">📋</p><p>No criteria yet. Add some above!</p></div>`;
+    return;
+  }
+  list.innerHTML = state.criteria.map((c, i) => `
+    <div class="criterion-row flex items-center gap-3 px-4 py-3 border-b border-slate-100 last:border-0" draggable="true"
+      ondragstart="dragStart(${i})" ondragover="dragOver(event,${i})" ondrop="dropCriterion(event,${i})" ondragend="dragEnd()">
+      <span class="drag-handle text-slate-300 text-lg select-none">⣿</span>
+      <div class="flex-1 min-w-0">
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="font-medium text-slate-800 text-sm">${escHtml(c.name)}</span>
+          <span class="text-xs bg-indigo-100 text-indigo-700 rounded-full px-2 py-0.5 font-medium">W: ${c.weight}</span>
+          ${c.description ? `<span class="text-xs text-slate-400 truncate">${escHtml(c.description)}</span>` : ''}
+        </div>
+      </div>
+      <div class="flex items-center gap-1 shrink-0">
+        <button onclick="openEditCriterionModal('${c.id}')" class="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition text-sm">✏️</button>
+        <button onclick="deleteCriterion('${c.id}')" class="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition text-sm">🗑️</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+let dragIdx = null;
+function dragStart(i) { dragIdx = i; }
+function dragOver(e, i) { e.preventDefault(); }
+function dropCriterion(e, i) {
+  e.preventDefault();
+  if (dragIdx === null || dragIdx === i) return;
+  const arr = [...state.criteria];
+  const [moved] = arr.splice(dragIdx, 1);
+  arr.splice(i, 0, moved);
+  state.criteria = arr;
+  saveState();
+  renderCriteria();
+}
+function dragEnd() { dragIdx = null; }
+
+function openAddCriterionModal() {
+  document.getElementById('criterion-modal-title').textContent = 'Add Criterion';
+  document.getElementById('criterion-edit-id').value = '';
+  document.getElementById('criterion-name').value = '';
+  document.getElementById('criterion-weight').value = 3;
+  document.getElementById('criterion-weight-display').textContent = '3';
+  document.getElementById('criterion-desc').value = '';
+  openModal('criterion-modal');
+  setTimeout(() => document.getElementById('criterion-name').focus(), 100);
+}
+
+function openEditCriterionModal(id) {
+  const c = state.criteria.find(x => x.id === id);
+  if (!c) return;
+  document.getElementById('criterion-modal-title').textContent = 'Edit Criterion';
+  document.getElementById('criterion-edit-id').value = id;
+  document.getElementById('criterion-name').value = c.name;
+  document.getElementById('criterion-weight').value = c.weight;
+  document.getElementById('criterion-weight-display').textContent = c.weight;
+  document.getElementById('criterion-desc').value = c.description || '';
+  openModal('criterion-modal');
+}
+
+function saveCriterion() {
+  const name = document.getElementById('criterion-name').value.trim();
+  if (!name) { showToast('❌ Criterion name is required'); return; }
+  const weight = parseInt(document.getElementById('criterion-weight').value);
+  const description = document.getElementById('criterion-desc').value.trim();
+  const editId = document.getElementById('criterion-edit-id').value;
+
+  if (editId) {
+    const c = state.criteria.find(x => x.id === editId);
+    if (c) { c.name = name; c.weight = weight; c.description = description; }
+  } else {
+    state.criteria.push({ id: uid(), name, weight, description });
+  }
+  saveState();
+  renderCriteria();
+  closeModal('criterion-modal');
+  showToast('✅ Criterion saved');
+}
+
+function deleteCriterion(id) {
+  if (!confirm('Remove this criterion? Scores for it will be lost.')) return;
+  state.criteria = state.criteria.filter(c => c.id !== id);
+  state.apartments.forEach(a => { if (a.scores) delete a.scores[id]; });
+  saveState();
+  renderCriteria();
+  showToast('🗑️ Criterion removed');
+}
+
+// ============================================================
+// APARTMENTS
+// ============================================================
+function renderApartments() {
+  const list = document.getElementById('apartments-list');
+  if (!state.apartments.length) {
+    list.innerHTML = `<div class="col-span-3 empty-state bg-white rounded-2xl card-shadow py-16"><p class="text-4xl mb-2">🏢</p><p>No apartments yet. Add your first one!</p></div>`;
+    return;
+  }
+  const sorted = [...state.apartments].sort((a, b) => calcScore(b) - calcScore(a));
+  list.innerHTML = sorted.map(apt => {
+    const score = calcScore(apt);
+    const colorClass = scoreColor(score);
+    const scoredCount = Object.keys(apt.scores || {}).length;
+    const totalCriteria = state.criteria.length;
+    const pct = totalCriteria ? Math.round((scoredCount / totalCriteria) * 100) : 0;
+    return `
+      <div class="bg-white rounded-2xl card-shadow overflow-hidden animate-fade flex flex-col">
+        <div class="p-4 flex-1">
+          <div class="flex items-start justify-between gap-2 mb-3">
+            <div class="min-w-0">
+              <h3 class="font-bold text-slate-800 text-base leading-tight">${escHtml(apt.nickname)}</h3>
+              ${apt.rent ? `<p class="text-sm text-slate-500 mt-0.5">$${Number(apt.rent).toLocaleString()}/mo</p>` : ''}
+            </div>
+            <div class="score-pill ${colorClass} shrink-0">${score}</div>
+          </div>
+          ${apt.notes ? `<p class="text-xs text-slate-500 mb-3 line-clamp-2">${escHtml(apt.notes)}</p>` : ''}
+          <div class="mb-3">
+            <div class="flex justify-between text-xs text-slate-500 mb-1">
+              <span>Scored ${scoredCount}/${totalCriteria} criteria</span>
+              <span>${pct}%</span>
+            </div>
+            <div class="h-1.5 bg-slate-100 rounded-full overflow-hidden">
+              <div class="h-full rounded-full transition-all" style="width:${pct}%;background:${scoreBg(score)}"></div>
+            </div>
+          </div>
+          <div class="space-y-1 max-h-36 overflow-y-auto pr-1">
+            ${state.criteria.map(c => {
+              const s = apt.scores?.[c.id];
+              return `<div class="flex items-center gap-2 text-xs">
+                <span class="flex-1 text-slate-600 truncate">${escHtml(c.name)}</span>
+                ${s !== undefined
+                  ? `<div class="h-1.5 w-16 bg-slate-100 rounded-full overflow-hidden"><div class="h-full rounded-full" style="width:${s*10}%;background:${scoreBg(s)}"></div></div>
+                     <span class="w-5 text-right font-medium text-slate-700">${s}</span>`
+                  : `<span class="text-slate-300 italic">—</span>`}
+              </div>`;
+            }).join('')}
+          </div>
+        </div>
+        <div class="border-t border-slate-100 px-4 py-2.5 flex gap-2">
+          <button onclick="openScoreModal('${apt.id}')" class="flex-1 text-xs bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-medium py-1.5 rounded-lg transition">📝 Score</button>
+          <button onclick="openEditApartmentModal('${apt.id}')" class="text-xs text-slate-400 hover:text-slate-600 px-2 py-1.5 rounded-lg hover:bg-slate-50 transition">✏️</button>
+          <button onclick="deleteApartment('${apt.id}')" class="text-xs text-slate-400 hover:text-red-500 px-2 py-1.5 rounded-lg hover:bg-red-50 transition">🗑️</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function openAddApartmentModal() {
+  document.getElementById('apartment-modal-title').textContent = 'Add Apartment';
+  document.getElementById('apartment-edit-id').value = '';
+  document.getElementById('apt-name').value = '';
+  document.getElementById('apt-rent').value = '';
+  document.getElementById('apt-notes').value = '';
+  openModal('apartment-modal');
+  setTimeout(() => document.getElementById('apt-name').focus(), 100);
+}
+
+function openEditApartmentModal(id) {
+  const apt = state.apartments.find(a => a.id === id);
+  if (!apt) return;
+  document.getElementById('apartment-modal-title').textContent = 'Edit Apartment';
+  document.getElementById('apartment-edit-id').value = id;
+  document.getElementById('apt-name').value = apt.nickname;
+  document.getElementById('apt-rent').value = apt.rent || '';
+  document.getElementById('apt-notes').value = apt.notes || '';
+  openModal('apartment-modal');
+}
+
+function saveApartment() {
+  const nickname = document.getElementById('apt-name').value.trim();
+  if (!nickname) { showToast('❌ Apartment name is required'); return; }
+  const rent = document.getElementById('apt-rent').value;
+  const notes = document.getElementById('apt-notes').value.trim();
+  const editId = document.getElementById('apartment-edit-id').value;
+
+  if (editId) {
+    const apt = state.apartments.find(a => a.id === editId);
+    if (apt) { apt.nickname = nickname; apt.rent = rent ? Number(rent) : null; apt.notes = notes; }
+    saveState();
+    renderApartments();
+    closeModal('apartment-modal');
+    showToast('✅ Apartment updated');
+  } else {
+    const newApt = { id: uid(), nickname, rent: rent ? Number(rent) : null, notes, scores: {} };
+    state.apartments.push(newApt);
+    saveState();
+    renderApartments();
+    closeModal('apartment-modal');
+    showToast('✅ Apartment added');
+    openScoreModal(newApt.id);
+  }
+}
+
+function deleteApartment(id) {
+  if (!confirm('Remove this apartment?')) return;
+  state.apartments = state.apartments.filter(a => a.id !== id);
+  saveState();
+  renderApartments();
+  showToast('🗑️ Apartment removed');
+}
+
+// ============================================================
+// SCORING MODAL
+// ============================================================
+let scoringAptId = null;
+let tempScores = {};
+
+function openScoreModal(id) {
+  const apt = state.apartments.find(a => a.id === id);
+  if (!apt) return;
+  scoringAptId = id;
+  tempScores = { ...(apt.scores || {}) };
+  document.getElementById('score-modal-title').textContent = `Score: ${apt.nickname}`;
+  document.getElementById('score-modal-subtitle').textContent = apt.rent ? `$${Number(apt.rent).toLocaleString()}/mo` : '';
+
+  const list = document.getElementById('score-criteria-list');
+  list.innerHTML = state.criteria.map(c => {
+    const val = tempScores[c.id] !== undefined ? tempScores[c.id] : 5;
+    return `
+      <div class="score-row" data-cid="${c.id}">
+        <div class="flex items-center justify-between mb-1.5">
+          <div>
+            <span class="text-sm font-medium text-slate-800">${escHtml(c.name)}</span>
+            <span class="ml-2 text-xs text-slate-400">(weight ${c.weight})</span>
+            ${c.description ? `<p class="text-xs text-slate-400">${escHtml(c.description)}</p>` : ''}
+          </div>
+          <span class="score-pill ${scoreColor(val)}" id="sp-${c.id}">${val}</span>
+        </div>
+        <input type="range" min="1" max="10" step="1" value="${val}" class="w-full score-slider" data-cid="${c.id}"
+          oninput="updateScorePill('${c.id}', this.value)" />
+        <div class="flex justify-between text-xs text-slate-300 mt-0.5"><span>1 – Poor</span><span>5 – OK</span><span>10 – Perfect</span></div>
+      </div>
+    `;
+  }).join('');
+
+  openModal('score-modal');
+}
+
+function updateScorePill(cid, val) {
+  const pill = document.getElementById('sp-' + cid);
+  if (!pill) return;
+  const v = parseInt(val);
+  pill.textContent = v;
+  pill.className = 'score-pill ' + scoreColor(v);
+  tempScores[cid] = v;
+}
+
+function saveScores() {
+  const apt = state.apartments.find(a => a.id === scoringAptId);
+  if (!apt) return;
+  document.querySelectorAll('.score-slider').forEach(input => {
+    const cid = input.dataset.cid;
+    tempScores[cid] = parseInt(input.value);
+  });
+  apt.scores = { ...tempScores };
+  saveState();
+  renderApartments();
+  closeModal('score-modal');
+  showToast('✅ Scores saved!');
+}
+
+// ============================================================
+// COMPARE
+// ============================================================
+let radarCharts = {};
+let barChart = null;
+
+function renderCompare() {
+  const container = document.getElementById('compare-content');
+  if (!state.apartments.length) {
+    container.innerHTML = `<div class="empty-state bg-white rounded-2xl card-shadow py-16"><p class="text-4xl mb-2">📊</p><p>Add apartments to compare them here.</p></div>`;
+    return;
+  }
+  const sorted = [...state.apartments].sort((a, b) => calcScore(b) - calcScore(a));
+
+  // Determine winners per criterion
+  const winners = {};
+  state.criteria.forEach(c => {
+    let best = -1, bestId = null;
+    sorted.forEach(apt => {
+      const s = apt.scores?.[c.id] ?? 0;
+      if (s > best) { best = s; bestId = apt.id; }
+    });
+    winners[c.id] = bestId;
+  });
+
+  container.innerHTML = `
+    <!-- Score Cards -->
+    <div class="grid gap-4 mb-8 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" id="compare-cards">
+      ${sorted.map((apt, rank) => {
+        const score = calcScore(apt);
+        const valueScore = apt.rent && apt.rent > 0 ? (score / (apt.rent / 1000)).toFixed(2) : null;
+        return `
+          <div class="bg-white rounded-2xl card-shadow p-4 animate-fade relative">
+            ${rank === 0 ? `<div class="absolute top-3 right-3 text-lg">🏆</div>` : ''}
+            <div class="text-xs font-medium text-slate-400 mb-1">#${rank+1}</div>
+            <h3 class="font-bold text-slate-800 text-sm mb-1 pr-6">${escHtml(apt.nickname)}</h3>
+            ${apt.rent ? `<p class="text-xs text-slate-500 mb-2">$${Number(apt.rent).toLocaleString()}/mo</p>` : ''}
+            <div class="flex items-center gap-2 mb-3">
+              <div class="score-pill ${scoreColor(score)} text-lg px-3 py-1">${score}</div>
+              <span class="text-xs text-slate-500">livability</span>
+            </div>
+            ${valueScore ? `<div class="text-xs text-slate-500">Value score: <strong>${valueScore}</strong></div>` : ''}
+            <div class="mt-3 space-y-1">
+              ${state.criteria.map(c => {
+                const s = apt.scores?.[c.id];
+                const isWinner = winners[c.id] === apt.id;
+                return s !== undefined ? `
+                  <div class="flex items-center gap-1.5 text-xs">
+                    <span class="flex-1 truncate text-slate-600">${escHtml(c.name)}</span>
+                    ${isWinner ? `<span class="winner-badge">★</span>` : ''}
+                    <div class="h-1.5 w-12 bg-slate-100 rounded-full overflow-hidden"><div class="h-full rounded-full" style="width:${s*10}%;background:${scoreBg(s)}"></div></div>
+                    <span class="w-4 text-right text-slate-700 font-medium">${s}</span>
+                  </div>
+                ` : '';
+              }).join('')}
+            </div>
+          </div>
+        `;
+      }).join('')}
+    </div>
+
+    <!-- Bar Chart -->
+    ${state.criteria.length && sorted.length ? `
+    <div class="bg-white rounded-2xl card-shadow p-5 mb-6">
+      <h3 class="font-bold text-slate-800 mb-4">Criterion Comparison</h3>
+      <div style="position:relative;height:320px;">
+        <canvas id="bar-chart"></canvas>
+      </div>
+    </div>` : ''}
+
+    <!-- Radar Charts -->
+    ${sorted.length && state.criteria.length ? `
+    <h3 class="font-bold text-slate-800 mb-3">Radar Charts</h3>
+    <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" id="radar-grid">
+      ${sorted.map(apt => `
+        <div class="bg-white rounded-2xl card-shadow p-4">
+          <h4 class="font-semibold text-slate-800 text-sm mb-1">${escHtml(apt.nickname)}</h4>
+          <p class="text-xs text-slate-400 mb-2">Livability: <strong class="${scoreColor(calcScore(apt))} score-pill">${calcScore(apt)}</strong></p>
+          <div style="position:relative;height:220px;">
+            <canvas id="radar-${apt.id}"></canvas>
+          </div>
+        </div>
+      `).join('')}
+    </div>` : ''}
+  `;
+
+  // Render charts after DOM update
+  requestAnimationFrame(() => {
+    renderBarChart(sorted);
+    sorted.forEach(apt => renderRadarChart(apt));
+  });
+}
+
+const CHART_COLORS = ['#6366f1','#f59e0b','#22c55e','#ef4444','#8b5cf6','#06b6d4','#ec4899','#14b8a6'];
+
+function renderBarChart(sorted) {
+  const ctx = document.getElementById('bar-chart');
+  if (!ctx) return;
+  if (barChart) { barChart.destroy(); barChart = null; }
+  const labels = state.criteria.map(c => c.name.length > 14 ? c.name.slice(0, 12) + '…' : c.name);
+  const datasets = sorted.map((apt, i) => ({
+    label: apt.nickname,
+    data: state.criteria.map(c => apt.scores?.[c.id] ?? 0),
+    backgroundColor: CHART_COLORS[i % CHART_COLORS.length] + 'cc',
+    borderColor: CHART_COLORS[i % CHART_COLORS.length],
+    borderWidth: 1,
+    borderRadius: 4,
+  }));
+  barChart = new Chart(ctx, {
+    type: 'bar',
+    data: { labels, datasets },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { position: 'top', labels: { font: { size: 11 }, boxWidth: 12 } } },
+      scales: {
+        y: { min: 0, max: 10, ticks: { stepSize: 2, font: { size: 11 } }, grid: { color: '#f1f5f9' } },
+        x: { ticks: { font: { size: 10 } }, grid: { display: false } }
+      }
+    }
+  });
+}
+
+function renderRadarChart(apt) {
+  const ctx = document.getElementById('radar-' + apt.id);
+  if (!ctx) return;
+  if (radarCharts[apt.id]) { radarCharts[apt.id].destroy(); }
+  const labels = state.criteria.map(c => c.name.length > 12 ? c.name.slice(0, 10) + '…' : c.name);
+  const data = state.criteria.map(c => apt.scores?.[c.id] ?? 0);
+  const score = calcScore(apt);
+  const color = scoreBg(score);
+  radarCharts[apt.id] = new Chart(ctx, {
+    type: 'radar',
+    data: {
+      labels,
+      datasets: [{
+        label: apt.nickname,
+        data,
+        backgroundColor: color + '33',
+        borderColor: color,
+        borderWidth: 2,
+        pointBackgroundColor: color,
+        pointRadius: 3,
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: { r: { min: 0, max: 10, ticks: { stepSize: 2, font: { size: 9 }, backdropColor: 'transparent' }, grid: { color: '#e2e8f0' }, pointLabels: { font: { size: 9 } } } }
+    }
+  });
+}
+
+// ============================================================
+// EXPORT CSV
+// ============================================================
+function exportCSV() {
+  if (!state.apartments.length) { showToast('❌ No apartments to export'); return; }
+  const headers = ['Apartment', 'Rent', 'Livability Score', ...state.criteria.map(c => c.name), 'Notes'];
+  const rows = state.apartments.map(apt => [
+    apt.nickname,
+    apt.rent || '',
+    calcScore(apt),
+    ...state.criteria.map(c => apt.scores?.[c.id] ?? ''),
+    apt.notes || '',
+  ]);
+  const csv = [headers, ...rows].map(r => r.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(',')).join('\n');
+  const blob = new Blob([csv], { type: 'text/csv' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = 'apartments.csv'; a.click();
+  URL.revokeObjectURL(url);
+  showToast('✅ CSV exported');
+}
+
+// ============================================================
+// EXPORT PDF
+// ============================================================
+async function exportPDF() {
+  if (!state.apartments.length) { showToast('❌ No apartments to export'); return; }
+  showToast('⏳ Generating PDF…');
+  try {
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    const pageW = 210, margin = 14;
+    let y = margin;
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(20);
+    doc.setTextColor(99, 102, 241);
+    doc.text('Apartment Livability Report', pageW / 2, y, { align: 'center' });
+    y += 8;
+    doc.setFontSize(9); doc.setFont('helvetica', 'normal'); doc.setTextColor(100, 116, 139);
+    doc.text(new Date().toLocaleDateString(), pageW / 2, y, { align: 'center' });
+    y += 10;
+
+    const sorted = [...state.apartments].sort((a, b) => calcScore(b) - calcScore(a));
+    sorted.forEach((apt, idx) => {
+      if (y > 250) { doc.addPage(); y = margin; }
+      const score = calcScore(apt);
+      const [r, g, b] = score >= 8 ? [34,197,94] : score >= 5 ? [245,158,11] : [239,68,68];
+
+      doc.setFillColor(248, 250, 252); doc.roundedRect(margin, y, pageW - margin*2, 10, 2, 2, 'F');
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(30, 41, 59);
+      doc.text(`${idx + 1}. ${apt.nickname}`, margin + 3, y + 6.5);
+      doc.setFillColor(r, g, b); doc.roundedRect(pageW - margin - 18, y + 1.5, 16, 7, 3, 3, 'F');
+      doc.setTextColor(255, 255, 255); doc.setFontSize(10);
+      doc.text(String(score), pageW - margin - 10, y + 7, { align: 'center' });
+      y += 13;
+
+      if (apt.rent) {
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(100, 116, 139);
+        doc.text(`Rent: $${Number(apt.rent).toLocaleString()}/mo`, margin + 3, y); y += 5;
+      }
+
+      state.criteria.forEach(c => {
+        const s = apt.scores?.[c.id];
+        if (s === undefined) return;
+        if (y > 270) { doc.addPage(); y = margin; }
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(71, 85, 105);
+        doc.text(`${c.name}:`, margin + 3, y);
+        const barX = margin + 55, barW = 60, barH = 2.5;
+        doc.setFillColor(226, 232, 240); doc.roundedRect(barX, y - barH + 0.5, barW, barH, 1, 1, 'F');
+        const [br, bg, bb] = s >= 8 ? [34,197,94] : s >= 5 ? [245,158,11] : [239,68,68];
+        doc.setFillColor(br, bg, bb); doc.roundedRect(barX, y - barH + 0.5, barW * (s / 10), barH, 1, 1, 'F');
+        doc.setTextColor(30, 41, 59); doc.setFont('helvetica', 'bold');
+        doc.text(String(s), barX + barW + 3, y);
+        y += 5;
+      });
+
+      if (apt.notes) {
+        doc.setFont('helvetica', 'italic'); doc.setFontSize(8); doc.setTextColor(148, 163, 184);
+        const lines = doc.splitTextToSize(`Notes: ${apt.notes}`, pageW - margin * 2 - 6);
+        doc.text(lines, margin + 3, y); y += lines.length * 4;
+      }
+      y += 6;
+    });
+
+    doc.save('apartments.pdf');
+    showToast('✅ PDF saved');
+  } catch (e) {
+    console.error(e);
+    showToast('❌ PDF export failed');
+  }
+}
+
+// ============================================================
+// RESET
+// ============================================================
+function resetAll() {
+  if (!confirm('Reset everything? This will delete all apartments and criteria.')) return;
+  state = initState();
+  saveState();
+  renderCriteria();
+  showToast('🔄 Reset complete');
+}
+
+// ============================================================
+// HELPERS
+// ============================================================
+function escHtml(str) {
+  if (!str) return '';
+  return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+// Close modals on overlay click
+document.querySelectorAll('.modal-overlay').forEach(el => {
+  el.addEventListener('click', function(e) {
+    if (e.target === this) closeModal(this.id);
+  });
+});
+
+// Keyboard: Escape closes modals
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') document.querySelectorAll('.modal-overlay:not(.hidden)').forEach(m => m.classList.add('hidden'));
+});
+
+// ============================================================
+// INIT
+// ============================================================
+renderCriteria();
+renderApartments();
+</script>
+</body>
+</html>
